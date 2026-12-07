@@ -1,0 +1,59 @@
+name: build-voice-packs
+
+# Downloads the original checkpoints (SHA-256 pinned), exports them to
+# sherpa-onnx packs, checks they speak, and publishes them as release assets.
+on:
+  push:
+    branches: [main]
+    paths: ["tools/**", ".github/workflows/build-packs.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  TAG: bn-voices-v1
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install exporter
+        run: |
+          pip install torch==2.15.0 torchaudio --index-url https://download.pytorch.org/whl/cpu
+          pip install "coqui-tts[codec]==0.28.0" six==1.17.0 onnx==1.23.2 onnxruntime sherpa-onnx==2.0.3 numpy
+      - name: Download checkpoints
+        run: |
+          mkdir -p dl && cd dl
+          curl -sSL -o bn.zip https://github.com/AI4Bharat/Indic-TTS/releases/download/v1-checkpoints-release/bn.zip
+          curl -sSL -o male.zip https://github.com/coqui-ai/TTS/releases/download/v0.13.3_models/tts_models--bn--custom--vits_male.zip
+          echo "4250053d69a15c75ad3e48a1e2d2ef025f75a5b22e9fde2e0a45225b6899fb6f  bn.zip" | sha256sum -c
+          echo "8a1a80412356416e34b68d1f7995b77558443328c2a58f82491ef1b35a8b7462  male.zip" | sha256sum -c
+          unzip -q bn.zip && unzip -q male.zip && rm bn.zip male.zip
+      - name: Export
+        run: |
+          mkdir -p out/vits-ai4bharat-bn out/vits-coqui-bn-custom_male
+          python tools/export_ai4bharat_fastpitch.py dl/bn out/vits-ai4bharat-bn
+          python tools/export_coqui_vits.py dl/tts_models--bn--custom--vits_male out/vits-coqui-bn-custom_male
+          cp README.md out/vits-ai4bharat-bn/ && cp README.md out/vits-coqui-bn-custom_male/
+      - name: Smoke test
+        run: python tools/smoke_test.py out/vits-ai4bharat-bn:1 out/vits-ai4bharat-bn:2 out/vits-coqui-bn-custom_male:0
+      - name: Pack
+        run: |
+          cd out
+          for d in vits-ai4bharat-bn vits-coqui-bn-custom_male; do
+            tar --sort=name --mtime='2026-12-07 00:00Z' --owner=0 --group=0 --numeric-owner -cjf "$d.tar.bz2" "$d"
+          done
+          sha256sum *.tar.bz2 | tee SHA256SUMS.txt
+          ls -l
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --target "$GITHUB_SHA" --title "Bangla voice packs v1" --notes "AI4Bharat Bengali female+male (MIT) and Coqui Bangla male (Apache-2.0) as sherpa-onnx packs. Sources and licences: README.md."
+          gh release upload "$TAG" out/*.tar.bz2 out/SHA256SUMS.txt --clobber
