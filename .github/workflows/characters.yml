@@ -1,0 +1,34 @@
+name: characters
+
+# Downloads CC0 3D characters (SHA-256 pinned) and publishes them as
+# release assets for the app's first-use download.
+on:
+  push:
+    branches: [main]
+    paths: ["characters/**", ".github/workflows/characters.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  TAG: characters-v1
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download and check
+        run: |
+          mkdir -p out && cd out
+          curl -sSL -o robot-expressive.glb https://raw.githubusercontent.com/mrdoob/three.js/r170/examples/models/gltf/RobotExpressive/RobotExpressive.glb
+          echo "047f5e5fb3bb6d378bd1df16ca6137f2a596c99b3a1b5690b4020c05aaf6f319  robot-expressive.glb" | sha256sum -c
+          cp ../characters/README.md .
+          sha256sum *.glb | tee SHA256SUMS.txt
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --target "$GITHUB_SHA" --title "3D characters v1 (CC0)" --notes-file characters/README.md
+          gh release upload "$TAG" out/*.glb out/SHA256SUMS.txt out/README.md --clobber
